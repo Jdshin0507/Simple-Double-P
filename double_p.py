@@ -10,6 +10,37 @@ class double_p():
     )->None:
         None
 
+    def clustering(
+        self,
+        cluster_num,
+        data,
+        dim,
+        diff,
+        max_iter,
+        device
+    ):
+        init_assignments = torch.randint(0, len(data[0][0]), (len(data), len(data[0]), cluster_num)).unsqueeze(-1).repeat(1,1,1,dim).to(device)
+        centers = torch.gather(data, dim = 2, index = init_assignments)
+        sizes = torch.zeros([len(data), len(data[0]), cluster_num]).to(device)
+        dist = torch.cdist(data, centers)
+        assignments = torch.argmin(dist, -1)
+        j = 0
+        while j < max_iter:
+            new_centers = torch.zeros([len(data), len(data[0]), cluster_num, dim]).to(device)
+            for i in range(cluster_num):
+                current_cluster = (assignments.squeeze(-1) == i)
+                size = torch.sum(current_cluster, -1)
+                sizes[:,:,i] = size
+                cluster_group = torch.gather(data, 2, torch.argsort(current_cluster, descending= True)[:,:,:torch.max(size)].unsqueeze(-1).repeat(1,1,1,dim))
+                new_centers[:,:,i] = torch.sum(cluster_group, dim = 2)/size.unsqueeze(-1).repeat(1,1,dim)
+            dist = torch.linalg.norm(centers - new_centers, dim = -1)
+            if torch.max(dist) <= diff:
+                return new_centers, assignments, sizes
+            centers = new_centers
+            dist = torch.cdist(data, centers)
+            j += 1
+        return centers, assignments, sizes
+
     def grouping(
         self,
         K,
@@ -71,7 +102,7 @@ class double_p():
         A_approx = torch.softmax((torch.matmul(Q,centers.T)/torch.sqrt(dim))+torch.log(sizes.repeat(len(Q),1)), dim = 1)
         A_approx, index_sort = torch.sort(A_approx, dim = 1, descending= True)
         return torch.cumsum(A_approx, dim = 1), index_sort
-
+        
     #write better fusion code
     def fusion(
         self,
@@ -105,10 +136,14 @@ class double_p():
             result.append(torch.sum((Z.T * merged[q][1])/torch.sum(Z), 0))
         return torch.stack(result)
 
-K = torch.tensor(np.random.rand(1, 4, 512, 64)).to("cuda")
-V = torch.tensor(np.random.rand(1, 4, 512, 64)).to("cuda")
-q = torch.tensor(np.random.rand(1, 32, 1, 64)).to("cuda")
+K = torch.tensor(np.random.rand(1, 4, 512, 64).astype(np.float32)).to("cuda")
+V = torch.tensor(np.random.rand(1, 4, 512, 64).astype(np.float32)).to("cuda")
+q = torch.tensor(np.random.rand(1, 32, 1, 64).astype(np.float32)).to("cuda")
 dp = double_p()
-out = dp.grouping(K, V, q, 10, 0.95, 0.7, torch.tensor(64).to("cuda"), "cuda")
-print(out)
-print(out.shape)
+centers, assignments, sizes  = dp.clustering(10, K, torch.tensor(64).to("cuda"), 0.05, 30, "cuda")
+print(centers)
+print(assignments)
+print(sizes)
+#out = dp.grouping(K, V, q, 10, 0.95, 0.7, torch.tensor(64).to("cuda"), "cuda")
+#print(out)
+#print(out.shape)
